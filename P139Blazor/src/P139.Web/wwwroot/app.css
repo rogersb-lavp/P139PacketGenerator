@@ -168,3 +168,5 @@ input.c-txt[type=number] { width: auto; }
 .options .row label { display: flex; align-items: center; gap: 6px; }
 .options input[type=number] { width: 6em; }
 .detail-head { margin: 14px 0 10px; font-size: 18px; }
+.c-btn.w120 { width: 120px; }
+.c-btn.short { height: 26px; }
