@@ -8,35 +8,12 @@
 
 @if (Soak.Role == AppRole.Node)
 {
-    <div class="bar">
-        <label class="mode">
-            <span>This PC</span>
-            <select @bind="Mode" @bind:after="ModeChanged" aria-label="This PC's job">
-                <option value="@NodeMode.Sender">runs tests (PC1)</option>
-                <option value="@NodeMode.Receiver">answers tests (PC2)</option>
-            </select>
-        </label>
-        <div class="status @(Soak.ResponderError is null ? "ok" : "bad")" role="status">
-            @if (Soak.ResponderError is not null)
-            {
-                <span class="dot"></span> @Soak.ResponderError
-            }
-            else if (N.Settings.Mode == NodeMode.Receiver)
-            {
-                <span class="dot @(Fresh ? "live" : "")"></span>
-                @(Soak.LastAnswerAt is null ? $"Waiting for tests on UDP {Soak.SoakPort}" : $"Answering on UDP {Soak.SoakPort}, last frame {Ago(Soak.LastAnswerAt.Value)}")
-            }
-            else
-            {
-                <span class="dot @(Soak.Running ? "live" : "")"></span>
-                @(Soak.Running ? "Test running" : "Ready")
-            }
-        </div>
-        @if (Soak.DashboardUrl is not null)
-        {
-            <div class="muted small">Dashboard: @Soak.DashboardUrl @(Soak.DashboardStatus is { } ds ? $"· {ds}" : "")</div>
-        }
-    </div>
+    <ClassicPanel />
+    @if (Soak.DashboardUrl is not null)
+    {
+        <div class="muted small" style="margin:8px 0 16px">Dashboard: @Soak.DashboardUrl @(Soak.DashboardStatus is { } ds ? $"· {ds}" : "")</div>
+    }
+    <h2 class="detail-head">Details</h2>
 }
 else
 {
@@ -48,28 +25,7 @@ else
 
 @if (Soak.Role == AppRole.Node && N.Settings.Mode == NodeMode.Receiver)
 {
-    <div class="grid2">
-        <section class="card">
-            <h2>Answering soak tests</h2>
-            <p class="muted small">PC1 sends each frame to this PC on UDP @Soak.SoakPort; this PC checks it and sends back PASS, FAIL or DUP with the bytes it got.
-                Firewall: allow UDP @Soak.SoakPort in (see the README).</p>
-            <h3>Active dedup</h3>
-            <div class="form">
-                <label class="check wide"><input type="checkbox" @bind="RxDedup.Enabled" /> Drop repeated frames</label>
-                <label>Match frames by
-                    <select @bind="RxDedup.Key">
-                        <option value="@DedupKey.Composite">Session + time + CRC-8 (as delivered)</option>
-                        <option value="@DedupKey.WholeFrame">All 25 bytes (no false matches)</option>
-                    </select>
-                </label>
-                <label>Window (ms) <input type="number" min="@DedupSettings.WindowMin" max="@DedupSettings.WindowMax" @bind="RxDedup.WindowMs" /></label>
-                <label>Max cache entries <input type="number" min="@DedupSettings.EntriesMin" max="@DedupSettings.EntriesMax" @bind="RxDedup.MaxEntries" /></label>
-            </div>
-            <div class="row" style="margin-top:12px">
-                <button class="btn primary" @onclick="ApplyRx">Apply and reset counts</button>
-                <span class="muted small">Now: @Soak.ReceiverDedup.Describe()</span>
-            </div>
-        </section>
+    <div>
         <section class="card">
             <h2>This run@(Soak.ReceiverRun is { } rr ? $" ({rr})" : "")</h2>
             @if (Soak.Receiver is { } rx)
@@ -105,6 +61,13 @@ else
             </table>
         </div>
     </section>
+}
+else if (Soak.Role == AppRole.Node)
+{
+    @if (Soak.Snapshot() is { } nodeSnap)
+    {
+        <RunView Run="nodeSnap" Tick="_ticks" />
+    }
 }
 else
 {

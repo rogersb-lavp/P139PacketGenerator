@@ -124,12 +124,16 @@ Sender/Receiver dropdown is still to be rescued from the old PC; anything it doe
 
 ## Soak test
 
-The WinForms P139 Telemetry UI's test, with the same channel emulator and the same log, in the browser.
+The WinForms P139 Telemetry UI's test, in the browser, on the same window layout: Machine Role, Ethernet Network,
+Channel Emulator, the Reset / Start Listener / Start Transmitter / Stop Test buttons, Packet Count, Data Traffic with
+the status light, Save Log As and Clear Screen. The settings the WinForms window had fixed (simulated link, the share
+of corrupted and duplicated packets, the dedup match, the seed) are under **Tools, Options**. Tallies and the frame
+list are under **Details** below the window.
 
-1. **PC2**: open the app, set **This PC** to **answers tests (PC2)**. Choose the dedup settings and press
-   **Apply and reset counts**. PC2 now answers on UDP 13901, page open or not.
-2. **PC1**: set **This PC** to **runs tests (PC1)**, pick **Cable to PC2** (address 192.168.50.2), set the test and
-   press **Start test**.
+1. **PC2**: pick **This is PC2**, set Deduplication, Cache Window and Max Cache Entries, and press **Start Listener**.
+   PC2 answers on UDP 13901, page open or not.
+2. **PC1**: pick **This is PC1**, check **PC 2 IP** (192.168.50.2), press **Connect** to check PC2 answers, set the
+   emulator and **Packet Count**, and press **Start Transmitter**.
 
 For each frame PC1 builds the test packet, adds the emulator's noise, and either drops it (a drop burst) or sends it
 (sometimes as 2–3 identical copies). PC2 runs active dedup, then the reference decoder's checks (length, CRC-8, version),

@@ -121,13 +121,13 @@ public sealed class SoakService : IHostedService, IAsyncDisposable
     /// <summary>UDP port this PC answers soak tests on.</summary>
     public int SoakPort { get; }
     /// <summary>UDP port PC2 answers on (the same as <see cref="SoakPort"/> unless set).</summary>
-    public int TargetSoakPort { get; }
+    public int TargetSoakPort { get; set; }
     public string LogFolder { get; }
     public string? DashboardUrl { get; set; }
     public string? DashboardStatus { get; private set; }
 
     // ---- sending side (PC1)
-    public SoakSettings Settings { get; set; } = new() { PacketCount = 500 };
+    public SoakSettings Settings { get; set; } = new() { PacketCount = 50 };
     public LinkKind Link { get; set; }
     public bool SimulateSignal { get; set; } = true;
     /// <summary>Dedup for the simulated receiver (a real PC2 uses its own settings).</summary>
@@ -264,6 +264,20 @@ public sealed class SoakService : IHostedService, IAsyncDisposable
     }
 
     public void Stop() => _runCts?.Cancel();
+
+    /// <summary>The Connect button: asks PC2 whether it is answering. Returns a line for the Data Traffic box.</summary>
+    public async Task<(bool Ok, string Message)> CheckReceiverAsync(string host)
+    {
+        try
+        {
+            using var link = new UdpSoakLink(host, TargetSoakPort);
+            var reply = await link.BeginAsync("connect-check", CancellationToken.None);
+            return reply is null
+                ? (false, $"No answer from {host}:{TargetSoakPort}. Is PC2 running the app with \"This is PC2\" picked, and is UDP {TargetSoakPort} open in its firewall?")
+                : (true, $"PC2 at {host}:{TargetSoakPort} is answering. {reply}");
+        }
+        catch (Exception e) { return (false, $"Can't reach {host}: {e.Message}"); }
+    }
 
     private async Task PublishWhileRunningAsync(SoakRun run, CancellationToken ct)
     {

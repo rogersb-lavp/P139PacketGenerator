@@ -1,0 +1,325 @@
+@using P139.Protocol.Soak
+@using System.Text
+@implements IDisposable
+@inject SoakService Soak
+@inject P139Node N
+
+@* The P139 Telemetry UI 1.0 window (WinForms, Form1), laid out control for control at the same positions. *@
+
+<div class="classic-wrap">
+<div class="classic">
+    <div class="menu">
+        <div class="mi" @onclick="() => _menu = _menu == 1 ? 0 : 1">File
+            @if (_menu == 1)
+            {
+                <div class="drop">
+                    @if (LogName is { } ln) { <a href="logs/@ln" download>Save Log</a> } else { <span class="off">Save Log</span> }
+                    <span class="off" title="Close the browser tab to exit">Exit</span>
+                </div>
+            }
+        </div>
+        <div class="mi off">Edit</div>
+        <div class="mi off">View</div>
+        <div class="mi" @onclick="() => _menu = _menu == 4 ? 0 : 4">Tools
+            @if (_menu == 4)
+            {
+                <div class="drop">
+                    <span class="off">Test ESP32 Device</span>
+                    <span @onclick="() => { _options = !_options; _menu = 0; }" @onclick:stopPropagation>@(_options ? "✓ " : "")Options</span>
+                </div>
+            }
+        </div>
+        <div class="mi off">Help</div>
+    </div>
+
+    <fieldset class="c-grp" style="left:332px;top:27px;width:250px;height:47px">
+        <legend>Machine Role?</legend>
+        <label style="left:6px;top:14px"><input type="radio" name="role" checked="@(N.Settings.Mode == NodeMode.Sender)" @onchange="() => SetRole(NodeMode.Sender)" /> This is PC1</label>
+        <label style="left:163px;top:14px"><input type="radio" name="role" checked="@(N.Settings.Mode == NodeMode.Receiver)" @onchange="() => SetRole(NodeMode.Receiver)" /> This is PC2</label>
+    </fieldset>
+
+    <div class="c-head" style="left:128px;top:77px">Ethernet Network</div>
+    <div class="c-head" style="left:413px;top:77px">Microcontroller</div>
+    <div class="c-head" style="left:725px;top:77px">LoRA Radio Network</div>
+
+    <span class="c-lbl" style="left:26px;top:116px">PC 1 IP</span>
+    <input class="c-txt" style="left:76px;top:112px;width:100px" value="@(N.Settings.Mode == NodeMode.Sender ? LocalIp("192.168.50.1") : "192.168.50.1")" readonly title="PC1's address on the cable (set in Windows)" />
+    <span class="c-lbl" style="left:14px;top:143px">PC 1 Port</span>
+    <input class="c-txt" style="left:76px;top:139px;width:100px" value="@Soak.SoakPort" readonly title="UDP port this PC answers on (P139:SoakPort in appsettings.json)" />
+    <span class="c-lbl" style="left:198px;top:116px">PC 2 IP</span>
+    @if (N.Settings.Mode == NodeMode.Receiver)
+    {
+        <input class="c-txt" style="left:248px;top:112px;width:100px" value="@LocalIp("192.168.50.2")" readonly title="This PC's address on the cable (set in Windows)" />
+    }
+    else
+    {
+        <input class="c-txt" style="left:248px;top:112px;width:100px" @bind="N.Settings.TargetHost" />
+    }
+    <span class="c-lbl" style="left:186px;top:143px">PC 2 Port</span>
+    <input class="c-txt" style="left:248px;top:139px;width:100px" type="number" @bind="Soak.TargetSoakPort" />
+    <button class="c-btn" style="left:128px;top:168px" @onclick="Connect" disabled="@(_connecting || N.Settings.Mode == NodeMode.Receiver)">@(_connecting ? "Connecting…" : "Connect")</button>
+
+    <span class="c-lbl" style="left:373px;top:116px">ESP 32 COM Port</span>
+    <select class="c-txt" style="left:476px;top:112px;width:121px" disabled title="Serial ports are for the ESP32 bench; not in the browser version yet"><option>(none)</option></select>
+
+    <div class="c-note" style="left:725px;top:110px;width:290px">LoRa radio: not connected yet. RSSI and SNR will show per packet in Data Traffic once a radio is attached.</div>
+
+    <div class="c-head" style="left:121px;top:225px">Channel Emulator</div>
+    <span class="c-lbl" style="left:53px;top:251px">Patterns: Byte, AA or 10101011</span>
+    @for (var i = 0; i < 5; i++)
+    {
+        var k = i;
+        <input class="c-txt big" style="left:53px;top:@(269 + 29 * k)px;width:150px" @bind="_patterns[k]" aria-label="Pattern @(k + 1)" />
+    }
+    <label class="c-chk" style="left:234px;top:279px"><input type="checkbox" @bind="_dedup" /> Deduplication</label>
+    <label class="c-chk" style="left:234px;top:315px"><input type="checkbox" @bind="_delay" /> Emulate Delay</label>
+    <label class="c-chk" style="left:234px;top:356px"><input type="checkbox" @bind="_drop" /> Emulate Drop</label>
+    <label class="c-chk" style="left:234px;top:395px"><input type="checkbox" @bind="_bitFlip" /> Emulate Bit Flip</label>
+
+    <input class="c-txt big" style="left:53px;top:435px;width:150px" type="number" @bind="_dropPercent" />
+    <span class="c-lbl" style="left:213px;top:443px">Drop %</span>
+    <input class="c-txt big" style="left:52px;top:465px;width:150px" type="number" @bind="_delayMs" />
+    <span class="c-lbl" style="left:213px;top:473px">Delay in milliSec</span>
+    <input class="c-txt big" style="left:53px;top:495px;width:150px" type="number" @bind="_jitterMs" />
+    <span class="c-lbl" style="left:213px;top:503px">Jitter in milliSec</span>
+    <input class="c-txt big" style="left:53px;top:525px;width:150px" type="number" @bind="_windowMs" />
+    <span class="c-lbl" style="left:213px;top:531px">Cache Window milliSec</span>
+    <input class="c-txt big" style="left:52px;top:555px;width:150px" type="number" @bind="_maxEntries" />
+    <span class="c-lbl" style="left:213px;top:563px">Max Cache Entries</span>
+
+    <div class="c-light @Light" style="left:588px;top:199px" title="Last packet: green good, red bad"></div>
+    <span class="c-lbl" style="left:516px;top:210px">Data Traffic</span>
+    <div class="c-log" style="left:516px;top:228px;width:509px;height:251px"><pre>@LogText()</pre></div>
+
+    <button class="c-btn" style="left:357px;top:229px" @onclick="Reset" disabled="@Soak.Running">Reset</button>
+    <button class="c-btn" style="left:357px;top:275px" @onclick="StartListener" disabled="@(N.Settings.Mode != NodeMode.Receiver)">Start Listener</button>
+    <button class="c-btn" style="left:357px;top:326px" @onclick="StartTransmitter" disabled="@(N.Settings.Mode != NodeMode.Sender || Soak.Running)">Start Transmitter</button>
+    <button class="c-btn" style="left:357px;top:374px" @onclick="Soak.Stop" disabled="@(!Soak.Running)">Stop Test</button>
+
+    <span class="c-lbl" style="left:401px;top:430px">Packet Count</span>
+    <input class="c-txt big" style="left:410px;top:450px;width:60px" type="number" min="1" @bind="_count" />
+
+    @if (LogName is { } name)
+    {
+        <a class="c-btn" style="left:516px;top:485px" href="logs/@name" download>Save Log As</a>
+    }
+    else
+    {
+        <button class="c-btn" style="left:516px;top:485px" disabled>Save Log As</button>
+    }
+    <button class="c-btn" style="left:833px;top:485px" @onclick="ClearScreen">Clear Screen</button>
+
+    <div class="c-foot">@Footer</div>
+</div>
+</div>
+
+@if (_options)
+{
+    <section class="card options">
+        <h2>Options <span class="muted small">(Tools, Options) settings the WinForms window had fixed</span></h2>
+        <div class="row">
+            <label>Link
+                <select @bind="Soak.Link">
+                    <option value="@LinkKind.Cable">Cable to PC2</option>
+                    <option value="@LinkKind.Simulated">Simulated (no hardware)</option>
+                </select>
+            </label>
+            <label>Overwrite bytes on <input type="number" min="0" max="100" @bind="_corruptPercent" /> % of packets</label>
+            <label>Duplicate bursts on <input type="number" min="0" max="100" @bind="_dupPercent" /> % of packets</label>
+            <label>Dedup matches by
+                <select @bind="_key">
+                    <option value="@DedupKey.Composite">Session + time + CRC-8 (as delivered)</option>
+                    <option value="@DedupKey.WholeFrame">All 25 bytes (no false matches)</option>
+                </select>
+            </label>
+            <label>Seed <input type="number" @bind="_seed" placeholder="random" /></label>
+        </div>
+        <p class="muted small">On PC2, Deduplication, Cache Window, Max Cache Entries and the match setting take effect when you press Start Listener.
+            On PC1 with the Simulated link they apply to the simulated receiver.</p>
+    </section>
+}
+
+@code {
+    private readonly string[] _patterns = ["AA", "CC", "55", "10010110", "10000001"];
+    private bool _dedup = true, _delay, _drop, _bitFlip, _options, _connecting;
+    private double _dropPercent = 15, _corruptPercent = 30, _dupPercent = 10;
+    private int _delayMs = 100, _jitterMs = 30, _windowMs = 2000, _maxEntries = 1024, _count = 50, _menu;
+    private int? _seed;
+    private DedupKey _key = DedupKey.Composite;
+    private readonly List<string> _notes = [];
+    private int _clearedAt = -1;
+    private DateTimeOffset _rxClearedTime = DateTimeOffset.MinValue;
+    private bool _pending;
+
+    /// <summary>This PC's address on the 192.168.50.x cable, or the usual one if the cable isn't set up yet.</summary>
+    private static string LocalIp(string usual) =>
+        P139Node.LocalAddresses().Select(a => a.Split(' ')[0]).FirstOrDefault(a => a.StartsWith("192.168.50.")) ?? usual;
+    private string? LogName => Soak.Snapshot() is { LogName.Length: > 0 } s ? s.LogName : null;
+
+    private string Light
+    {
+        get
+        {
+            if (N.Settings.Mode == NodeMode.Receiver)
+                return Soak.Answers(50).FirstOrDefault(a => a.Verdict is not null).Verdict?.Status switch { Verdict.Pass => "green", Verdict.Fail => "red", Verdict.Dup => "green", _ => "" };
+            var last = Soak.Current?.Records(50).LastOrDefault(r => r.Status != "DROPPED");
+            return last is null || last.Status == "DROPPED" ? "" : last.Status is "PASS" or "DUP" && !last.IsAlert ? "green" : "red";
+        }
+    }
+
+    private string Footer
+    {
+        get
+        {
+            if (N.Settings.Mode == NodeMode.Receiver && Soak.Receiver is { } rx)
+                return $"PC2: {rx.FramesSeen} frames, {rx.Passed} pass, {rx.Failed} fail, {rx.Suppressed} duplicates dropped";
+            if (Soak.Current is { } run)
+            {
+                var t = run.Totals;
+                return $"PC1: {t.Sent}/{t.Planned} sent · pass {t.Passed} · CRC caught {t.CrcErrors} · silent {t.SilentCorruption} · mismatch {t.PayloadMismatch} · dropped {t.Dropped} · dedup {t.DedupSuppressed} · lost {t.Lost}";
+            }
+            return "";
+        }
+    }
+
+    protected override void OnInitialized()
+    {
+        var s = Soak.Settings;
+        for (var i = 0; i < 5; i++) _patterns[i] = i < s.Patterns.Count ? s.Patterns[i] : "";
+        _delay = s.Delay; _drop = s.Drop; _bitFlip = s.BitFlip; _dropPercent = s.DropPercent; _delayMs = s.DelayMs; _jitterMs = s.JitterMs;
+        _count = s.PacketCount; _corruptPercent = s.CorruptPercent; _dupPercent = s.DuplicatePercent; _seed = s.Seed;
+        var d = N.Settings.Mode == NodeMode.Receiver ? Soak.ReceiverDedup : Soak.SimDedup;
+        _dedup = d.Enabled; _windowMs = d.WindowMs; _maxEntries = d.MaxEntries; _key = d.Key;
+        Soak.Changed += OnChanged;
+    }
+
+    private void SetRole(NodeMode m)
+    {
+        if (m == NodeMode.Receiver) { N.StopBurst(); Soak.Stop(); }
+        N.Settings.Mode = m;
+        _notes.Add(m == NodeMode.Receiver ? $"This is PC2: answering on UDP {Soak.SoakPort}. Press Start Listener to apply the dedup settings." : "This is PC1: press Connect to check PC2, then Start Transmitter.");
+    }
+
+    private DedupSettings Dedup() => new DedupSettings { Enabled = _dedup, WindowMs = _windowMs, MaxEntries = _maxEntries, Key = _key }.Clamped();
+
+    private async Task Connect()
+    {
+        _connecting = true;
+        _notes.Add($"Connecting to PC2 at {N.Settings.TargetHost}:{Soak.TargetSoakPort}...");
+        StateHasChanged();
+        var (_, msg) = await Soak.CheckReceiverAsync(N.Settings.TargetHost);
+        _notes.Add(msg);
+        _connecting = false;
+    }
+
+    private void StartListener()
+    {
+        Soak.SetReceiverDedup(Dedup());
+        _rxClearedTime = DateTimeOffset.Now;
+        _notes.Add($"Listening for packets on UDP {Soak.SoakPort}...");
+        _notes.Add(Soak.ReceiverDedup.Describe());
+    }
+
+    private void StartTransmitter()
+    {
+        foreach (var p in _patterns.Where(p => !string.IsNullOrWhiteSpace(p)))
+        {
+            try { SoakSettings.ParsePattern(p); }
+            catch (Exception) { _notes.Add($">>>> \"{p}\" isn't a byte pattern. Use hex like AA or 0x55, or 8 binary digits."); return; }
+        }
+        Soak.Settings = new SoakSettings
+        {
+            PacketCount = Math.Max(1, _count), Patterns = _patterns.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).ToList(),
+            Corrupt = _corruptPercent > 0, CorruptPercent = Math.Clamp(_corruptPercent, 0, 100),
+            BitFlip = _bitFlip, Drop = _drop, DropPercent = Math.Clamp(_dropPercent, 0, 100),
+            Delay = _delay, DelayMs = Math.Max(0, _delayMs), JitterMs = Math.Max(0, _jitterMs),
+            DuplicateBursts = _dupPercent > 0, DuplicatePercent = Math.Clamp(_dupPercent, 0, 100), Seed = _seed,
+        };
+        Soak.SimDedup = Dedup();
+        _clearedAt = -1;
+        _notes.Clear();
+        if (Soak.Start(N.Settings.TargetHost) is { } err) _notes.Add(">>>> " + err);
+    }
+
+    private void Reset()
+    {
+        _notes.Clear();
+        _clearedAt = int.MaxValue;
+        _rxClearedTime = DateTimeOffset.Now;
+        if (N.Settings.Mode == NodeMode.Receiver) Soak.SetReceiverDedup(Soak.ReceiverDedup);
+    }
+
+    private void ClearScreen()
+    {
+        _notes.Clear();
+        _clearedAt = Soak.Current?.Records().Count ?? 0;
+        _rxClearedTime = DateTimeOffset.Now;
+    }
+
+    /// <summary>Data Traffic, as the WinForms box showed it: newest at the bottom.</summary>
+    private string LogText()
+    {
+        var sb = new StringBuilder();
+        foreach (var n in _notes) sb.AppendLine(n);
+        if (N.Settings.Mode == NodeMode.Receiver)
+        {
+            foreach (var a in Soak.Answers(200).Where(a => a.At > _rxClearedTime).Reverse())
+            {
+                if (a.Verdict is { } v)
+                    sb.AppendLine(v.Status switch
+                    {
+                        Verdict.Pass => $"Packet #{v.ReceiverSeq}: PASS  {v.ReceivedHex}",
+                        Verdict.Fail => $"Packet #{v.ReceiverSeq}: >>>>CRC Error  {v.ReceivedHex}",
+                        _ => $"Frame: >>>> DUPLICATE -- dropped (silent)  {v.ReceivedHex}",
+                    } + (v.Rssi is { } r ? $"  RSSI {r:0.0} SNR {v.Snr:0.0}" : ""));
+                else sb.AppendLine(a.Reply);
+            }
+            return sb.ToString();
+        }
+
+        if (Soak.Current is not { } run || _clearedAt == int.MaxValue) return sb.ToString();
+        if (_clearedAt < 0)
+        {
+            sb.AppendLine("P139 Telemetry UI - Blazor");
+            sb.AppendLine($"Traffic: PC1 transmit -> PC2 ({run.LinkName})");
+            sb.AppendLine(new string('-', 50));
+            sb.AppendLine(run.Settings.Describe());
+            if (run.ReceiverSetup is { } rs) sb.AppendLine("PC2: " + rs);
+            sb.AppendLine();
+        }
+        var all = run.Records();
+        var from = Math.Max(Math.Max(0, _clearedAt), all.Count - 200);
+        for (var i = from; i < all.Count; i++)
+        {
+            var r = all[i];
+            var line = new StringBuilder($"Packet #{r.Seq}{(r.Copies > 1 ? $" (copy {r.Copy + 1}/{r.Copies})" : "")}: PC2 Status: {r.Status}");
+            if (r.ReceiverSeq > 0) line.Append($"  (PC2 #{r.ReceiverSeq})");
+            if (r.Noise.Count > 0) line.Append($"  noise: {string.Join(", ", r.Noise)}");
+            if (r.SilentCorruption) line.Append("  >>>> ALERT CRC8 Passed w/emulated noise");
+            if (r.PayloadMismatch.Count > 0) line.Append($"  >>>> Payload MISMATCH: {string.Join(", ", r.PayloadMismatch)}");
+            else if (r.PayloadVerified) line.Append("  Payload Verified");
+            if (r.Reacquisition) line.Append("  >>>> REACQUISITION CHECK");
+            if (r.BurstNote.Length > 0) line.Append("  " + r.BurstNote);
+            if (r.Rssi is { } rssi) line.Append($"  RSSI {rssi:0.0} SNR {r.Snr:0.0}");
+            sb.AppendLine(line.ToString());
+        }
+        if (run.Finished)
+        {
+            sb.AppendLine();
+            sb.AppendLine(run.StoppedEarly ? $">>>> Transmission stopped by user after {run.Totals.Sent} of {run.Settings.PacketCount} packet(s)." : $"Transmission complete: {run.Settings.PacketCount} packets sent.");
+            sb.AppendLine(run.Totals.Describe());
+            if (run.ReceiverSummary is { } sum) sb.AppendLine("PC2: " + sum);
+            if (LogName is { } ln) sb.AppendLine($"Full per-packet log saved to: {ln} (use \"Save Log As\" to copy it wherever you want)");
+        }
+        return sb.ToString();
+    }
+
+    private void OnChanged()
+    {
+        if (_pending) return;
+        _pending = true;
+        _ = InvokeAsync(async () => { await Task.Delay(150); _pending = false; StateHasChanged(); });
+    }
+
+    public void Dispose() => Soak.Changed -= OnChanged;
+}
