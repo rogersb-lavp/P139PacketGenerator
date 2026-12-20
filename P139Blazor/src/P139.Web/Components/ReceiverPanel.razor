@@ -1,0 +1,96 @@
+@inject P139Node N
+
+@{ var (received, _, tracks) = N.Snapshot(); }
+
+<div class="stats">
+    <div class="stat"><div class="v num">@N.ReceivedCount</div><div class="l">Packets received</div></div>
+    <div class="stat"><div class="v num">@(N.ReceivedCount - N.RejectedCount)</div><div class="l">Valid</div></div>
+    <div class="stat @(N.RejectedCount > 0 ? "warn" : "")"><div class="v num">@N.RejectedCount</div><div class="l">Rejected (bad checksum, version, length or type)</div></div>
+    <div class="stat"><div class="v num">@tracks.Count</div><div class="l">Sessions tracked</div></div>
+    <div class="stat"><div class="v num">@N.AcksSent</div><div class="l">ACKs sent back</div></div>
+</div>
+
+<div class="grid2">
+    <section class="card">
+        <h2>Track</h2>
+        <TrackView Tracks="tracks" />
+    </section>
+    <section class="card">
+        <h2>Sessions</h2>
+        @if (tracks.Count == 0)
+        {
+            <p class="muted">No packets yet. Each session hash gets its own line on the track.</p>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table>
+                    <thead><tr><th></th><th>Session</th><th>Packets</th><th>Last type</th><th>Last position</th><th>Last seen</th></tr></thead>
+                    <tbody>
+                        @foreach (var (t, i) in tracks.OrderBy(t => t.Hash).Select((t, i) => (t, i)))
+                        {
+                            var last = t.Points.LastOrDefault();
+                            <tr>
+                                <td><span class="swatch" style="background:@TrackView.Colour(t.Hash)"></span></td>
+                                <td class="num">@t.Hash</td>
+                                <td class="num">@t.Packets</td>
+                                <td>@t.LastType</td>
+                                <td class="num">@(last is null ? "" : $"{last.Latitude:0.0000000}, {last.Longitude:0.0000000}")</td>
+                                <td class="num">@t.LastSeen.ToString("HH:mm:ss")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+</div>
+
+<section class="card">
+    <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">Packets, newest first</h2>
+        <label class="check"><input type="checkbox" @bind="OnlyProblems" /> Only rejected packets</label>
+    </div>
+    <div class="table-wrap tall">
+        <table>
+            <thead>
+                <tr><th>Time</th><th>From</th><th>Check</th><th>Type</th><th>Session</th><th>Latitude</th><th>Longitude</th>
+                    <th>Speed / severity</th><th>Heading / radius</th><th>Altitude / duration</th><th>Flags</th><th>ACK</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var r in received.AsEnumerable().Reverse().Where(r => !OnlyProblems || !r.Packet.IsValid).Take(200))
+                {
+                    var p = r.Packet;
+                    <tr class="@(p.IsValid ? "" : "rejected")" title="@r.Hex">
+                        <td class="num">@r.At.ToString("HH:mm:ss.fff")</td>
+                        <td class="num">@r.From</td>
+                        @if (p.IsValid)
+                        {
+                            <td><span class="ok-text">OK</span></td>
+                            <td>@p.Type</td>
+                            <td class="num">@p.SessionHash</td>
+                            <td class="num">@p.Latitude.ToString("0.0000000")</td>
+                            <td class="num">@p.Longitude.ToString("0.0000000")</td>
+                            <td class="num">@(p.IsHazard ? ((Severity)p.VelocityOrSeverity).ToString() : $"{p.VelocityOrSeverity} kn")</td>
+                            <td class="num">@(p.IsHazard ? $"{p.HeadingOrRadius} m" : $"{p.HeadingOrRadius}°")</td>
+                            <td class="num">@(p.IsHazard ? $"{p.AltitudeOrDuration} min" : $"{p.AltitudeOrDuration} m")</td>
+                            <td class="small">@(p.Flags == StatusFlags.None ? "" : p.Flags.ToString())</td>
+                            <td>@(r.AckSent ? "sent" : "")</td>
+                        }
+                        else
+                        {
+                            <td colspan="10"><span class="bad-text">Rejected:</span> @string.Join("; ", p.Problems) <code class="small">@r.Hex</code></td>
+                        }
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</section>
+
+@code {
+    /// <summary>Changes whenever the node changes, so this panel redraws with the page.</summary>
+    [Parameter] public int Tick { get; set; }
+
+    private bool OnlyProblems;
+}

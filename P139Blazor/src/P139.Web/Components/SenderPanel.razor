@@ -1,0 +1,130 @@
+@inject P139Node N
+
+<div class="grid2">
+    <section class="card">
+        <h2>Packet to send</h2>
+        <div class="form">
+            <label>Message type
+                <select @bind="Type">
+                    @foreach (var t in Enum.GetValues<MessageType>().Where(t => t != MessageType.ACK))
+                    {
+                        <option value="@t">@($"{t} (0x{(byte)t:X2}){(P139Codec.IsHazard(t) ? ", hazard" : "")}")</option>
+                    }
+                </select>
+            </label>
+            <label>Session ID <input type="number" min="0" max="4294967295" @bind="Session" /></label>
+            <label>Latitude <input type="number" step="0.0000001" min="-90" max="90" @bind="Lat" /></label>
+            <label>Longitude <input type="number" step="0.0000001" min="-180" max="180" @bind="Lon" /></label>
+            @if (P139Codec.IsHazard(N.Draft.Type))
+            {
+                <label>Severity
+                    <select @bind="Sev">
+                        @foreach (var s in Enum.GetValues<Severity>())
+                        {
+                            <option value="@s">@s</option>
+                        }
+                    </select>
+                </label>
+                <label>Radius (m) <input type="number" min="0" max="65535" @bind="Radius" /></label>
+                <label>Duration (min) <input type="number" min="-32768" max="32767" @bind="Duration" /></label>
+            }
+            else
+            {
+                <label>Speed (knots) <input type="number" min="0" max="255" @bind="Speed" /></label>
+                <label>Heading (degrees) <input type="number" min="0" max="359" @bind="Heading" /></label>
+                <label>Altitude (m) <input type="number" min="-32768" max="32767" @bind="Altitude" /></label>
+            }
+            <label>Reserved byte <input type="number" min="0" max="255" @bind="Reserved" /></label>
+        </div>
+        <fieldset class="flags">
+            <legend>Status flags</legend>
+            @foreach (var f in Enum.GetValues<StatusFlags>().Where(f => f != StatusFlags.None))
+            {
+                <label class="check"><input type="checkbox" checked="@N.Draft.Flags.HasFlag(f)" @onchange="e => SetFlag(f, (bool)e.Value!)" /> @f</label>
+            }
+        </fieldset>
+        <div class="preview">
+            <div class="muted">Bytes that will be sent (session hash @P139Codec.HashSession(N.Draft.SessionId))</div>
+            <code>@Hex(P139Codec.Encode(N.Draft with { Timestamp = 0 }))</code>
+            <div class="muted small">Timestamp bytes 12 to 15 shown as 0; the time of sending goes in.</div>
+        </div>
+    </section>
+
+    <section class="card">
+        <h2>Send</h2>
+        <div class="actions">
+            <button class="btn primary" disabled="@N.Bursting" @onclick="SendOnce">Send once</button>
+        </div>
+        <div class="row">
+            <label>Every <input type="number" min="0.1" step="0.1" style="width:6em" @bind="N.BurstSeconds" /> seconds</label>
+            @if (!N.Bursting)
+            {
+                <button class="btn" @onclick="() => N.StartBurst(false)">Start burst</button>
+                <button class="btn" disabled="@P139Codec.IsHazard(N.Draft.Type)" title="@(P139Codec.IsHazard(N.Draft.Type) ? "Hazard packets carry no speed or heading" : "")" @onclick="() => N.StartBurst(true)">Start moving</button>
+            }
+            else
+            {
+                <button class="btn danger" @onclick="N.StopBurst">Stop</button>
+                <span class="muted">@(N.Moving ? $"Moving at {N.Draft.SpeedKnots} knots, heading {N.Draft.HeadingDegrees}°" : "Repeating the same packet")</span>
+            }
+        </div>
+        @if (Error is not null)
+        {
+            <p class="bad-text">@Error</p>
+        }
+        @{ var (_, sent, _) = N.Snapshot(); }
+        <p class="muted">@($"{sent.Count} sent, {N.AcksReceived} ACKs back")</p>
+        <div class="table-wrap">
+            <table>
+                <thead><tr><th>Time</th><th>Type</th><th>Session</th><th>Position</th><th>ACK</th></tr></thead>
+                <tbody>
+                    @foreach (var s in sent.AsEnumerable().Reverse().Take(60))
+                    {
+                        <tr title="@s.Hex">
+                            <td class="num">@s.At.ToString("HH:mm:ss.fff")</td>
+                            <td>@s.Input.Type</td>
+                            <td class="num">@s.Packet.SessionHash</td>
+                            <td class="num">@($"{s.Packet.Latitude:0.0000000}, {s.Packet.Longitude:0.0000000}")</td>
+                            <td>@Ack(s)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+</div>
+
+@code {
+    /// <summary>Changes whenever the node changes, so this panel redraws with the page.</summary>
+    [Parameter] public int Tick { get; set; }
+
+    private string? Error;
+
+    private MessageType Type { get => N.Draft.Type; set => N.Draft = N.Draft with { Type = value }; }
+    private uint Session { get => N.Draft.SessionId; set => N.Draft = N.Draft with { SessionId = value }; }
+    private double Lat { get => N.Draft.Latitude; set => N.Draft = N.Draft with { Latitude = Math.Clamp(value, -90, 90) }; }
+    private double Lon { get => N.Draft.Longitude; set => N.Draft = N.Draft with { Longitude = Math.Clamp(value, -180, 180) }; }
+    private byte Speed { get => N.Draft.SpeedKnots; set => N.Draft = N.Draft with { SpeedKnots = value }; }
+    private ushort Heading { get => N.Draft.HeadingDegrees; set => N.Draft = N.Draft with { HeadingDegrees = (ushort)(value % 360) }; }
+    private short Altitude { get => N.Draft.AltitudeMeters; set => N.Draft = N.Draft with { AltitudeMeters = value }; }
+    private Severity Sev { get => N.Draft.Severity; set => N.Draft = N.Draft with { Severity = value }; }
+    private ushort Radius { get => N.Draft.RadiusMeters; set => N.Draft = N.Draft with { RadiusMeters = value }; }
+    private short Duration { get => N.Draft.DurationMinutes; set => N.Draft = N.Draft with { DurationMinutes = value }; }
+    private byte Reserved { get => N.Draft.Reserved; set => N.Draft = N.Draft with { Reserved = value }; }
+
+    private void SetFlag(StatusFlags f, bool on) => N.Draft = N.Draft with { Flags = on ? N.Draft.Flags | f : N.Draft.Flags & ~f };
+
+    private async Task SendOnce()
+    {
+        Error = null;
+        try { await N.SendAsync(N.Draft with { Timestamp = null }); }
+        catch (Exception e) { Error = $"Not sent: {e.Message}"; }
+    }
+
+    private static string Hex(byte[] b) => string.Join(" ", b.Select(x => x.ToString("X2")));
+
+    private static string Ack(SentPacket s) =>
+        s.AckedAt is { } t ? $"✓ {(t - s.At).TotalMilliseconds:0} ms"
+        : !s.Input.Flags.HasFlag(StatusFlags.ACK_REQUIRED) ? "not asked"
+        : DateTimeOffset.Now - s.At > TimeSpan.FromSeconds(5) ? "none" : "waiting";
+}

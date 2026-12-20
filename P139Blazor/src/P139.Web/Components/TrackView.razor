@@ -1,0 +1,55 @@
+@* Draws each session's positions as a line, scaled to fit, with no map tiles so it works with no internet. *@
+@if (Tracks.All(t => t.Points.Count == 0))
+{
+    <div class="track-empty">Waiting for positions</div>
+}
+else
+{
+    var pts = Tracks.SelectMany(t => t.Points).ToList();
+    double minLat = pts.Min(p => p.Latitude), maxLat = pts.Max(p => p.Latitude);
+    double minLon = pts.Min(p => p.Longitude), maxLon = pts.Max(p => p.Longitude);
+    // Longitude degrees shrink away from the equator; scale them so the track keeps its true shape.
+    var k = Math.Max(0.05, Math.Cos((minLat + maxLat) / 2 * Math.PI / 180));
+    var spanX = Math.Max((maxLon - minLon) * k, 0.0005);
+    var spanY = Math.Max(maxLat - minLat, 0.0005);
+    var scale = Math.Min((W - 2 * Pad) / spanX, (H - 2 * Pad) / spanY);
+    double cx = (minLon + maxLon) / 2, cy = (minLat + maxLat) / 2;
+    string X(double lon) => (W / 2 + (lon - cx) * k * scale).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+    string Y(double lat) => (H / 2 - (lat - cy) * scale).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+    var metresAcross = (W - 2 * Pad) / scale * 111_320;
+
+    <svg class="track" viewBox="0 0 @W @H" role="img" aria-label="Track of received positions">
+        <rect x="0" y="0" width="@W" height="@H" class="track-bg" />
+        @for (var g = 1; g < 6; g++)
+        {
+            <line x1="@(W * g / 6)" y1="0" x2="@(W * g / 6)" y2="@H" class="track-grid" />
+            <line x1="0" y1="@(H * g / 6)" x2="@W" y2="@(H * g / 6)" class="track-grid" />
+        }
+        @foreach (var t in Tracks.Where(t => t.Points.Count > 0))
+        {
+            var c = Colour(t.Hash);
+            var last = t.Points[^1];
+            <polyline points="@string.Join(" ", t.Points.Select(p => $"{X(p.Longitude)},{Y(p.Latitude)}"))" fill="none" stroke="@c" stroke-width="2.5" stroke-linejoin="round" />
+            @foreach (var p in t.Points)
+            {
+                <circle cx="@X(p.Longitude)" cy="@Y(p.Latitude)" r="2.5" fill="@c" />
+            }
+            <circle cx="@X(last.Longitude)" cy="@Y(last.Latitude)" r="7" fill="@c" stroke="#fff" stroke-width="2" />
+            @((MarkupString)$"<text x=\"{X(last.Longitude)}\" y=\"{Y(last.Latitude)}\" dx=\"11\" dy=\"-9\" class=\"track-label\">{t.Hash}</text>")
+        }
+        <text x="8" y="@(H - 10)" class="track-axis">@($"{minLat:0.00000}, {minLon:0.00000}")</text>
+        <text x="@(W - 8)" y="18" text-anchor="end" class="track-axis">@($"{maxLat:0.00000}, {maxLon:0.00000}")</text>
+        <text x="@(W - 8)" y="@(H - 10)" text-anchor="end" class="track-axis">@($"about {Distance(metresAcross)} across")</text>
+        <text x="@(W / 2)" y="18" text-anchor="middle" class="track-axis">N</text>
+    </svg>
+}
+
+@code {
+    [Parameter, EditorRequired] public List<SessionTrack> Tracks { get; set; } = [];
+    private const int W = 640, H = 400, Pad = 36;
+
+    private static readonly string[] Palette = ["#1f5fa8", "#c2410c", "#15803d", "#7e22ce", "#b91c1c", "#0e7490", "#a16207", "#be185d"];
+    public static string Colour(ushort hash) => Palette[hash % Palette.Length];
+
+    private static string Distance(double m) => m >= 2000 ? $"{m / 1000:0.#} km" : $"{m:0} m";
+}

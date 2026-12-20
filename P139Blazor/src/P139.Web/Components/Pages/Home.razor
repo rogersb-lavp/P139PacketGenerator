@@ -1,0 +1,114 @@
+@page "/"
+@implements IDisposable
+@inject P139Node N
+
+<PageTitle>P139 @N.Settings.Mode</PageTitle>
+
+<header class="top">
+    <div class="brand">P139</div>
+    <label class="mode">
+        <span>This PC is the</span>
+        <select @bind="Mode" @bind:after="ModeChanged" aria-label="Mode">
+            <option value="@NodeMode.Sender">Sender</option>
+            <option value="@NodeMode.Receiver">Receiver</option>
+        </select>
+    </label>
+    <div class="status @(N.SocketError is null ? "ok" : "bad")" role="status">
+        @if (N.SocketError is not null)
+        {
+            <span class="dot"></span> @N.SocketError
+        }
+        else if (N.Settings.Mode == NodeMode.Receiver)
+        {
+            <span class="dot @(Fresh ? "live" : "")"></span>
+            @(N.LastPacketAt is null ? $"Standing by on UDP {N.Settings.LocalPort}, waiting for packets" : $"Listening on UDP {N.Settings.LocalPort}, last packet {Ago(N.LastPacketAt.Value)}")
+        }
+        else
+        {
+            <span class="dot @(N.Bursting ? "live" : "")"></span>
+            @(N.Bursting ? $"Sending every {N.BurstSeconds:0.#} s to {N.Settings.TargetHost}:{N.Settings.TargetPort}" : $"Ready to send to {N.Settings.TargetHost}:{N.Settings.TargetPort}")
+        }
+    </div>
+</header>
+
+<section class="card settings">
+    <div class="row">
+        <label>This PC's UDP port <input type="number" min="1" max="65535" @bind="Port" /></label>
+        <button class="btn" disabled="@(Port == N.Settings.LocalPort)" @onclick="() => N.Rebind(Port)">Use port</button>
+        @if (N.Settings.Mode == NodeMode.Sender)
+        {
+            <label>Send to address <input @bind="N.Settings.TargetHost" @bind:after="Refresh" placeholder="192.168.50.2" /></label>
+            <label>port <input type="number" min="1" max="65535" @bind="N.Settings.TargetPort" @bind:after="Refresh" /></label>
+        }
+        else
+        {
+            <label class="check"><input type="checkbox" @bind="N.Settings.AckEverything" /> ACK every valid packet (not only ACK_REQUIRED)</label>
+        }
+        <button class="btn quiet" @onclick="N.Clear">Clear lists</button>
+    </div>
+    <div class="addresses">This PC's addresses: @(string.Join(", ", Addresses)) @(Addresses.Count == 0 ? "none found (is the cable plugged in?)" : "")</div>
+</section>
+
+@if (N.Settings.Mode == NodeMode.Sender)
+{
+    <SenderPanel Tick="_ticks" />
+}
+else
+{
+    <ReceiverPanel Tick="_ticks" />
+}
+
+@code {
+    private NodeMode Mode;
+    private int Port;
+    private IReadOnlyList<string> Addresses = [];
+    private Timer? _tick;
+    private bool _pending;
+    private int _ticks;
+
+    private bool Fresh => N.LastPacketAt is { } t && DateTimeOffset.Now - t < TimeSpan.FromSeconds(2);
+
+    protected override void OnInitialized()
+    {
+        Mode = N.Settings.Mode;
+        Port = N.Settings.LocalPort;
+        Addresses = P139Node.LocalAddresses();
+        N.Changed += OnChanged;
+        // "last packet 3 s ago" keeps counting
+        _tick = new Timer(_ => OnChanged(), null, 1000, 1000);
+    }
+
+    private void ModeChanged()
+    {
+        if (Mode == NodeMode.Receiver) N.StopBurst();
+        N.Settings.Mode = Mode;
+    }
+
+    private void Refresh() => StateHasChanged();
+
+    /// <summary>Packets can arrive faster than a page can draw; coalesce updates.</summary>
+    private void OnChanged()
+    {
+        if (_pending) return;
+        _pending = true;
+        _ = InvokeAsync(async () =>
+        {
+            await Task.Delay(100);
+            _pending = false;
+            _ticks++; // the panels redraw only when a parameter changes
+            StateHasChanged();
+        });
+    }
+
+    private static string Ago(DateTimeOffset t)
+    {
+        var s = (DateTimeOffset.Now - t).TotalSeconds;
+        return s < 1 ? "just now" : s < 120 ? $"{s:0} s ago" : s < 7200 ? $"{s / 60:0} min ago" : $"at {t:HH:mm}";
+    }
+
+    public void Dispose()
+    {
+        N.Changed -= OnChanged;
+        _tick?.Dispose();
+    }
+}
