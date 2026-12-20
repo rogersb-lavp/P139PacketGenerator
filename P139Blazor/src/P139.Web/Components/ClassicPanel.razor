@@ -89,7 +89,7 @@
 
     <div class="c-light @Light" style="left:512px;top:199px" title="Last packet: green good, red bad"></div>
     <span class="c-lbl" style="left:440px;top:210px">Data Traffic</span>
-    <div class="c-log" style="left:440px;top:228px;width:585px;height:251px"><pre>@LogText()</pre></div>
+    <div class="c-log" style="left:440px;top:228px;width:485px;height:251px"><pre>@LogText()</pre></div>
 
     <button class="c-btn w120" style="left:300px;top:229px" @onclick="Reset" disabled="@Soak.Running">Reset</button>
     <button class="c-btn w120" style="left:300px;top:275px" @onclick="StartListener" disabled="@(N.Settings.Mode != NodeMode.Receiver)">Start Listener</button>
@@ -107,7 +107,7 @@
     {
         <button class="c-btn w120 short" style="left:440px;top:485px" disabled>Save Log As</button>
     }
-    <button class="c-btn w120 short" style="left:905px;top:485px" @onclick="ClearScreen">Clear Screen</button>
+    <button class="c-btn w120 short" style="left:805px;top:485px" @onclick="ClearScreen">Clear Screen</button>
 
     <div class="c-foot">@Footer</div>
 </div>
