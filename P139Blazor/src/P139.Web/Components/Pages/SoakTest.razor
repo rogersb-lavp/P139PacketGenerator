@@ -1,0 +1,293 @@
+@page "/"
+@using P139.Protocol.Soak
+@implements IDisposable
+@inject SoakService Soak
+@inject P139Node N
+
+<PageTitle>P139 soak test</PageTitle>
+
+@if (Soak.Role == AppRole.Node)
+{
+    <div class="bar">
+        <label class="mode">
+            <span>This PC</span>
+            <select @bind="Mode" @bind:after="ModeChanged" aria-label="This PC's job">
+                <option value="@NodeMode.Sender">runs tests (PC1)</option>
+                <option value="@NodeMode.Receiver">answers tests (PC2)</option>
+            </select>
+        </label>
+        <div class="status @(Soak.ResponderError is null ? "ok" : "bad")" role="status">
+            @if (Soak.ResponderError is not null)
+            {
+                <span class="dot"></span> @Soak.ResponderError
+            }
+            else if (N.Settings.Mode == NodeMode.Receiver)
+            {
+                <span class="dot @(Fresh ? "live" : "")"></span>
+                @(Soak.LastAnswerAt is null ? $"Waiting for tests on UDP {Soak.SoakPort}" : $"Answering on UDP {Soak.SoakPort}, last frame {Ago(Soak.LastAnswerAt.Value)}")
+            }
+            else
+            {
+                <span class="dot @(Soak.Running ? "live" : "")"></span>
+                @(Soak.Running ? "Test running" : "Ready")
+            }
+        </div>
+        @if (Soak.DashboardUrl is not null)
+        {
+            <div class="muted small">Dashboard: @Soak.DashboardUrl @(Soak.DashboardStatus is { } ds ? $"· {ds}" : "")</div>
+        }
+    </div>
+}
+else
+{
+    <div class="bar">
+        <div class="status"><span class="dot @(Soak.Running ? "live" : "")"></span>
+            Cloud dashboard: tests here are simulated (no radio or cable). Tests run on the PCs appear under Runs.</div>
+    </div>
+}
+
+@if (Soak.Role == AppRole.Node && N.Settings.Mode == NodeMode.Receiver)
+{
+    <div class="grid2">
+        <section class="card">
+            <h2>Answering soak tests</h2>
+            <p class="muted small">PC1 sends each frame to this PC on UDP @Soak.SoakPort; this PC checks it and sends back PASS, FAIL or DUP with the bytes it got.
+                Firewall: allow UDP @Soak.SoakPort in (see the README).</p>
+            <h3>Active dedup</h3>
+            <div class="form">
+                <label class="check wide"><input type="checkbox" @bind="RxDedup.Enabled" /> Drop repeated frames</label>
+                <label>Match frames by
+                    <select @bind="RxDedup.Key">
+                        <option value="@DedupKey.Composite">Session + time + CRC-8 (as delivered)</option>
+                        <option value="@DedupKey.WholeFrame">All 25 bytes (no false matches)</option>
+                    </select>
+                </label>
+                <label>Window (ms) <input type="number" min="@DedupSettings.WindowMin" max="@DedupSettings.WindowMax" @bind="RxDedup.WindowMs" /></label>
+                <label>Max cache entries <input type="number" min="@DedupSettings.EntriesMin" max="@DedupSettings.EntriesMax" @bind="RxDedup.MaxEntries" /></label>
+            </div>
+            <div class="row" style="margin-top:12px">
+                <button class="btn primary" @onclick="ApplyRx">Apply and reset counts</button>
+                <span class="muted small">Now: @Soak.ReceiverDedup.Describe()</span>
+            </div>
+        </section>
+        <section class="card">
+            <h2>This run@(Soak.ReceiverRun is { } rr ? $" ({rr})" : "")</h2>
+            @if (Soak.Receiver is { } rx)
+            {
+                <div class="tiles small-tiles">
+                    <Tile Label="Frames arrived" Value="@rx.FramesSeen" />
+                    <Tile Label="Counted as received" Value="@rx.Received" />
+                    <Tile Label="Pass" Value="@rx.Passed" Kind="good" />
+                    <Tile Label="Fail (CRC, version or length)" Value="@rx.Failed" />
+                    <Tile Label="Duplicates dropped" Value="@rx.Suppressed" />
+                </div>
+                <p class="small muted">@rx.Summary()</p>
+            }
+        </section>
+    </div>
+    <section class="card">
+        <h2>Last frames answered</h2>
+        <div class="table-wrap tall">
+            <table class="frames">
+                <thead><tr><th></th><th>Time</th><th>From</th><th>Answer</th><th>Bytes received</th></tr></thead>
+                <tbody>
+                    @foreach (var a in Soak.Answers(300))
+                    {
+                        <tr>
+                            <td><span class="light @(a.Verdict?.Status switch { Verdict.Pass => "green", Verdict.Fail => "amber", Verdict.Dup => "blue", _ => "grey" })"></span></td>
+                            <td class="num">@a.At.ToString("HH:mm:ss.fff")</td>
+                            <td class="num">@a.From</td>
+                            <td class="num"><b>@(a.Verdict?.Status.ToString().ToUpperInvariant() ?? a.Reply.Split(" ")[0])</b> @(a.Verdict?.ReceiverSeq is > 0 and var s ? $"#{s}" : "")</td>
+                            <td class="mono">@(a.Verdict?.ReceivedHex ?? a.Reply)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+}
+else
+{
+    <section class="card setup">
+        <div class="row setup-head">
+            <h2>Test setup</h2>
+            <div class="row" style="margin-left:auto">
+                @if (Soak.Running)
+                {
+                    <button class="btn danger" @onclick="Soak.Stop">Stop test</button>
+                }
+                else
+                {
+                    <button class="btn primary" @onclick="Start">Start test</button>
+                }
+            </div>
+        </div>
+        @if (_error is not null) { <p class="bad-text">@_error</p> }
+        <fieldset disabled="@Soak.Running">
+            <div class="setup-grid">
+                <div class="group">
+                    <h3>Link</h3>
+                    @if (Soak.Role == AppRole.Node)
+                    {
+                        <label class="check"><input type="radio" name="link" checked="@(Soak.Link == LinkKind.Cable)" @onchange="@(() => Soak.Link = LinkKind.Cable)" /> Cable to PC2</label>
+                        <label class="indent">PC2 address <input @bind="N.Settings.TargetHost" placeholder="192.168.50.2" /></label>
+                        <div class="indent muted small">UDP port @Soak.TargetSoakPort. PC2 sets its own dedup.</div>
+                    }
+                    <label class="check"><input type="radio" name="link" checked="@(Soak.Link == LinkKind.Simulated)" @onchange="@(() => Soak.Link = LinkKind.Simulated)" /> Simulated (no hardware)</label>
+                    @if (Soak.Link == LinkKind.Simulated)
+                    {
+                        <label class="check indent"><input type="checkbox" @bind="Soak.SimulateSignal" /> Simulated RSSI/SNR</label>
+                        <label class="check indent"><input type="checkbox" @bind="Sim.Enabled" /> Receiver dedup</label>
+                        <label class="indent">Match by
+                            <select @bind="Sim.Key">
+                                <option value="@DedupKey.Composite">Session + time + CRC-8</option>
+                                <option value="@DedupKey.WholeFrame">All 25 bytes</option>
+                            </select>
+                        </label>
+                        <label class="indent">Window (ms) <input type="number" @bind="Sim.WindowMs" /></label>
+                    }
+                </div>
+                <div class="group">
+                    <h3>Traffic</h3>
+                    <label>Packets <input type="number" min="1" max="1000000" @bind="F.PacketCount" /></label>
+                    <label class="check"><input type="checkbox" @bind="F.Delay" /> Delay</label>
+                    <label class="indent"><input type="number" min="0" @bind="F.DelayMs" aria-label="Delay ms" /> ms ± <input type="number" min="0" @bind="F.JitterMs" aria-label="Jitter ms" /> ms</label>
+                    <label>Seed <input type="number" @bind="F.Seed" placeholder="random" /></label>
+                    <div class="muted small">Same seed, same run.</div>
+                </div>
+                <div class="group">
+                    <h3>Channel emulator</h3>
+                    <label class="check"><input type="checkbox" @bind="F.Corrupt" /> Overwrite bytes with patterns</label>
+                    <label class="indent">on <input type="number" min="0" max="100" @bind="F.CorruptPercent" /> % of packets</label>
+                    <div class="indent patterns">
+                        @for (var i = 0; i < F.Patterns.Length; i++)
+                        {
+                            var k = i;
+                            <input aria-label="Pattern @(k + 1)" @bind="F.Patterns[k]" />
+                        }
+                    </div>
+                    <div class="indent muted small">Hex (AA, 0x55) or 8 binary digits.</div>
+                    <label class="check"><input type="checkbox" @bind="F.BitFlip" /> Flip 1–3 random bits in every packet</label>
+                </div>
+                <div class="group">
+                    <h3>Bursts</h3>
+                    <label class="check"><input type="checkbox" @bind="F.Drop" /> Drop bursts of 3–5</label>
+                    <label class="indent">start chance <input type="number" min="0" max="100" @bind="F.DropPercent" /> %</label>
+                    <div class="indent muted small">Also forces bursts at the start, the end, and one back-to-back.</div>
+                    <label class="check"><input type="checkbox" @bind="F.Dup" /> Duplicate bursts (2–3 copies)</label>
+                    <label class="indent">on <input type="number" min="0" max="100" @bind="F.DupPercent" /> % of packets</label>
+                </div>
+            </div>
+        </fieldset>
+    </section>
+
+    @if (Soak.Snapshot() is { } snap)
+    {
+        <RunView Run="snap" Tick="_ticks" />
+    }
+    else
+    {
+        <section class="card muted">No test run yet. Press <b>Start test</b>.@(Soak.Role == AppRole.Node ? " For a cable test, start PC2 first and set it to \"answers tests\"." : "")</section>
+    }
+}
+
+@code {
+    private sealed class Form
+    {
+        public int PacketCount = 500;
+        public bool Corrupt = true; public double CorruptPercent = 30;
+        public string[] Patterns = ["AA", "CC", "55", "10010110", "10000001"];
+        public bool BitFlip; public bool Drop; public double DropPercent = 15;
+        public bool Delay; public int DelayMs = 100; public int JitterMs = 30;
+        public bool Dup = true; public double DupPercent = 10; public int? Seed;
+
+        public static Form From(SoakSettings s) => new()
+        {
+            PacketCount = s.PacketCount, Corrupt = s.Corrupt, CorruptPercent = s.CorruptPercent,
+            Patterns = s.Patterns.Concat(Enumerable.Repeat("", 5)).Take(5).ToArray(),
+            BitFlip = s.BitFlip, Drop = s.Drop, DropPercent = s.DropPercent, Delay = s.Delay, DelayMs = s.DelayMs, JitterMs = s.JitterMs,
+            Dup = s.DuplicateBursts, DupPercent = s.DuplicatePercent, Seed = s.Seed,
+        };
+
+        public SoakSettings To() => new()
+        {
+            PacketCount = PacketCount, Corrupt = Corrupt, CorruptPercent = Math.Clamp(CorruptPercent, 0, 100),
+            Patterns = Patterns.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).ToList(),
+            BitFlip = BitFlip, Drop = Drop, DropPercent = Math.Clamp(DropPercent, 0, 100),
+            Delay = Delay, DelayMs = Math.Max(0, DelayMs), JitterMs = Math.Max(0, JitterMs),
+            DuplicateBursts = Dup, DuplicatePercent = Math.Clamp(DupPercent, 0, 100), Seed = Seed,
+        };
+    }
+
+    private sealed class DedupForm
+    {
+        public bool Enabled = true; public DedupKey Key; public int WindowMs = 2000; public int MaxEntries = 1024;
+        public static DedupForm From(DedupSettings d) => new() { Enabled = d.Enabled, Key = d.Key, WindowMs = d.WindowMs, MaxEntries = d.MaxEntries };
+        public DedupSettings To() => new DedupSettings { Enabled = Enabled, Key = Key, WindowMs = WindowMs, MaxEntries = MaxEntries }.Clamped();
+    }
+
+    private Form F = new();
+    private DedupForm RxDedup = new(), Sim = new();
+    private NodeMode Mode;
+    private string? _error;
+    private int _ticks;
+    private bool _pending;
+    private Timer? _clock;
+
+    private bool Fresh => Soak.LastAnswerAt is { } t && DateTimeOffset.Now - t < TimeSpan.FromSeconds(2);
+
+    protected override void OnInitialized()
+    {
+        F = Form.From(Soak.Settings);
+        RxDedup = DedupForm.From(Soak.ReceiverDedup);
+        Sim = DedupForm.From(Soak.SimDedup);
+        Mode = Soak.Role == AppRole.Dashboard ? NodeMode.Sender : N.Settings.Mode;
+        Soak.Changed += OnChanged;
+        _clock = new Timer(_ => OnChanged(), null, 1000, 1000);
+    }
+
+    private void ModeChanged()
+    {
+        if (Mode == NodeMode.Receiver) { N.StopBurst(); Soak.Stop(); }
+        N.Settings.Mode = Mode;
+    }
+
+    private void Start()
+    {
+        foreach (var p in F.Patterns.Where(p => !string.IsNullOrWhiteSpace(p)))
+        {
+            try { SoakSettings.ParsePattern(p); }
+            catch (Exception) { _error = $"\"{p}\" isn't a byte pattern. Use hex like AA or 0x55, or 8 binary digits like 10010110."; return; }
+        }
+        Soak.Settings = F.To();
+        Soak.SimDedup = Sim.To();
+        _error = Soak.Start(N.Settings.TargetHost);
+    }
+
+    private void ApplyRx() => Soak.SetReceiverDedup(RxDedup.To());
+
+    private void OnChanged()
+    {
+        if (_pending) return;
+        _pending = true;
+        _ = InvokeAsync(async () =>
+        {
+            await Task.Delay(100);
+            _pending = false;
+            _ticks++;
+            StateHasChanged();
+        });
+    }
+
+    private static string Ago(DateTimeOffset t)
+    {
+        var s = (DateTimeOffset.Now - t).TotalSeconds;
+        return s < 1 ? "just now" : s < 120 ? $"{s:0} s ago" : s < 7200 ? $"{s / 60:0} min ago" : $"at {t:HH:mm}";
+    }
+
+    public void Dispose()
+    {
+        Soak.Changed -= OnChanged;
+        _clock?.Dispose();
+    }
+}

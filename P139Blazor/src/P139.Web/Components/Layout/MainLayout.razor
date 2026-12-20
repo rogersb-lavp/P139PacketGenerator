@@ -1,3 +1,19 @@
 @inherits LayoutComponentBase
+@inject SoakService Soak
+
+<header class="appbar">
+    <div class="appbar-in">
+        <div class="brand">P139 <span>Telemetry</span></div>
+        <nav>
+            <NavLink href="" Match="NavLinkMatch.All">Soak test</NavLink>
+            @if (Soak.Role == AppRole.Node)
+            {
+                <NavLink href="builder">Packet builder</NavLink>
+            }
+            <NavLink href="runs">Runs</NavLink>
+        </nav>
+        <div class="who">@(Soak.Role == AppRole.Dashboard ? "Cloud dashboard" : $"Node {Soak.NodeName}")</div>
+    </div>
+</header>
 <main class="page">@Body</main>
 <div id="blazor-error-ui">Something went wrong. <a href="" class="reload">Reload</a></div>

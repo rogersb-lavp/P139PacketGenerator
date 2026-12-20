@@ -1,0 +1,27 @@
+@page "/runs/{Node}/{Id}"
+@implements IDisposable
+@inject RunStore Store
+
+<PageTitle>P139 run @Id</PageTitle>
+
+<div class="bar"><a href="runs">← All runs</a></div>
+@if (_run is null)
+{
+    <section class="card">No run @Id from @Node here.</section>
+}
+else
+{
+    <RunView Run="_run" Tick="_ticks" />
+}
+
+@code {
+    [Parameter] public string Node { get; set; } = "";
+    [Parameter] public string Id { get; set; } = "";
+    private RunSnapshot? _run;
+    private int _ticks;
+
+    protected override void OnParametersSet() => _run = Store.Get(Node, Id);
+    protected override void OnInitialized() => Store.Changed += OnChanged;
+    private void OnChanged() => _ = InvokeAsync(() => { _run = Store.Get(Node, Id); _ticks++; StateHasChanged(); });
+    public void Dispose() => Store.Changed -= OnChanged;
+}

@@ -1,0 +1,148 @@
+@using P139.Protocol.Soak
+@* The tallies and the frame list of one run, live or finished. *@
+
+@{
+    var t = Run.Totals;
+    var pct = t.Planned == 0 ? 0 : Math.Min(100, 100.0 * t.Sent / t.Planned);
+    var hasSignal = t.AvgRssi is not null;
+}
+
+<section class="card run-head">
+    <div class="run-title">
+        <span class="state @Run.State.ToLowerInvariant()">@Run.State</span>
+        <span>Run <b>@Run.Id</b> on <b>@Run.Node</b></span>
+        <span class="muted">@Run.Link</span>
+        <span class="muted">seed @Run.Seed</span>
+        @if (!string.IsNullOrEmpty(Run.LogName))
+        {
+            <a class="btn small-btn" href="logs/@Run.LogName" download>Download full log</a>
+        }
+    </div>
+    <div class="progress" role="progressbar" aria-valuenow="@((int)pct)" aria-valuemin="0" aria-valuemax="100">
+        <div style="width:@(pct.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture))%"></div>
+    </div>
+    <div class="muted small">@t.Sent of @t.Planned packets · @t.Frames frames on the wire
+        @if (Run.Ended is { } end) { <text> · took @((end - Run.Started).ToString(@"hh\:mm\:ss"))</text> }
+    </div>
+    @if (Run.Error is not null) { <p class="bad-text">@Run.Error</p> }
+</section>
+
+<div class="tiles">
+    <Tile Label="Passed" Value="@t.Passed" Kind="good" Hint="Receiver accepted: right length, CRC-8 and version" />
+    <Tile Label="CRC caught" Value="@t.CrcErrors" Hint="Damaged frames the receiver rejected, as it should" />
+    <Tile Label="Silent corruption" Value="@t.SilentCorruption" Kind="@(t.SilentCorruption > 0 ? "alert" : "")" Hint="Damaged frames that still passed CRC-8" />
+    <Tile Label="Payload mismatch" Value="@t.PayloadMismatch" Kind="@(t.PayloadMismatch > 0 ? "alert" : "")" Hint="Passed frames whose decoded fields differ from what was sent" />
+    <Tile Label="Lost" Value="@t.Lost" Kind="@(t.Lost > 0 ? "alert" : "")" Hint="No answer came back from the receiver" />
+    <Tile Label="Dropped" Value="@t.Dropped" Hint="Held back by the channel emulator (drop bursts)" />
+    <Tile Label="Duplicate bursts" Value="@t.DuplicateBursts" Hint="Packets sent as 2–3 identical copies" />
+    <Tile Label="Dedup suppressed" Value="@t.DedupSuppressed" Hint="Copies the receiver recognised and dropped" />
+    <Tile Label="Reacquisitions" Value="@t.Reacquisitions" Hint="First frame after each drop burst" />
+    @if (hasSignal)
+    {
+        <Tile Label="Avg RSSI / SNR" Text="@($"{t.AvgRssi:0.0} dBm / {t.AvgSnr:0.0} dB")" Hint="From the radio, per frame" />
+    }
+</div>
+
+<section class="card">
+    <div class="row list-head">
+        <h2>Frames</h2>
+        <div class="seg" role="group" aria-label="Show">
+            <button class="@(_filter == "all" ? "on" : "")" @onclick="@(() => _filter = "all")">All</button>
+            <button class="@(_filter == "alerts" ? "on" : "")" @onclick="@(() => _filter = "alerts")">Alerts</button>
+            <button class="@(_filter == "noise" ? "on" : "")" @onclick="@(() => _filter = "noise")">Noisy</button>
+            <button class="@(_filter == "drops" ? "on" : "")" @onclick="@(() => _filter = "drops")">Drops &amp; bursts</button>
+        </div>
+        <span class="muted small">newest first, last @Run.Records.Count frames@(string.IsNullOrEmpty(Run.LogName) ? "" : "; every frame is in the full log")</span>
+    </div>
+    <div class="table-wrap tall">
+        <table class="frames">
+            <thead>
+                <tr>
+                    <th></th><th>#</th><th>Receiver</th><th>Noise added</th><th>Notes</th><th class="num">Rx #</th>
+                    @if (hasSignal) { <th class="num">RSSI</th><th class="num">SNR</th> }
+                    <th class="num">Delay</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (!Shown().Any())
+                {
+                    <tr><td colspan="9" class="muted">Nothing to show@(_filter == "alerts" ? ": no silent corruption, payload mismatch or lost frames in the frames kept here." : ".")</td></tr>
+                }
+                @foreach (var r in Shown())
+                {
+                    <tr class="@RowClass(r)" @key="(r.Seq, r.Copy)">
+                        <td><span class="light @Light(r)" title="@r.Status"></span></td>
+                        <td class="num">@r.Seq@(r.Copies > 1 ? $".{r.Copy + 1}" : "")</td>
+                        <td><b>@r.Status</b></td>
+                        <td class="mono">@(r.Noise.Count == 0 ? "clean" : string.Join(", ", r.Noise))</td>
+                        <td>@Notes(r)</td>
+                        <td class="num">@(r.ReceiverSeq > 0 ? r.ReceiverSeq : "")</td>
+                        @if (hasSignal)
+                        {
+                            <td class="num">@r.Rssi?.ToString("0.0")</td>
+                            <td class="num">@r.Snr?.ToString("0.0")</td>
+                        }
+                        <td class="num">@(r.DelayMs is { } d ? $"{d} ms" : "")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    @if (Run.ReceiverSetup is not null || Run.ReceiverSummary is not null)
+    {
+        <div class="rx-lines small">
+            @if (Run.ReceiverSetup is not null) { <div><b>Receiver set up:</b> @Run.ReceiverSetup</div> }
+            @if (Run.ReceiverSummary is not null) { <div><b>Receiver summary:</b> @Run.ReceiverSummary</div> }
+        </div>
+    }
+</section>
+
+<section class="card small muted">
+    <b>Settings:</b> @Run.Settings.Describe()
+</section>
+
+@code {
+    [Parameter, EditorRequired] public RunSnapshot Run { get; set; } = default!;
+    /// <summary>Changes when the run moves on, so the view redraws.</summary>
+    [Parameter] public int Tick { get; set; }
+
+    private string _filter = "all";
+
+    private IEnumerable<SoakRecord> Shown()
+    {
+        IEnumerable<SoakRecord> list = Run.Records.Reverse();
+        return _filter switch
+        {
+            "alerts" => list.Where(r => r.IsAlert),
+            "noise" => list.Where(r => r.Noise.Count > 0),
+            "drops" => list.Where(r => r.Status == "DROPPED" || r.Reacquisition || r.Copies > 1),
+            _ => list,
+        };
+    }
+
+    private static string Light(SoakRecord r) => r.IsAlert ? "red" : r.Status switch
+    {
+        "PASS" => "green",
+        "FAIL" => "amber",
+        "DUP" => "blue",
+        _ => "grey",
+    };
+
+    private static string RowClass(SoakRecord r) => r.IsAlert ? "alert" : r.Status == "DROPPED" ? "dropped" : "";
+
+    private static string Notes(SoakRecord r)
+    {
+        var n = new List<string>();
+        if (r.SilentCorruption) n.Add("CRC-8 passed a damaged frame");
+        if (r.PayloadMismatch.Count > 0) n.Add("fields differ: " + string.Join(", ", r.PayloadMismatch));
+        if (r.Status == "FAIL") n.Add("CRC caught it");
+        if (r.Status == "LOST") n.Add("no answer from the receiver");
+        if (r.PayloadVerified) n.Add("payload verified");
+        if (r.Reacquisition) n.Add("reacquisition after drop burst");
+        if (r.Copies > 1) n.Add(r.Copy == 0 ? $"original of {r.Copies} copies" : $"copy {r.Copy + 1} of {r.Copies}");
+        if (r.Status == "DUP") n.Add("receiver dedup dropped it");
+        if (r.BurstNote.Length > 0) n.Add(r.BurstNote);
+        if (r.WireDiffs.Count > 0) n.Add("changed in transit: " + string.Join(", ", r.WireDiffs));
+        return string.Join(" · ", n);
+    }
+}

@@ -361,3 +361,6 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+# P139 Blazor run output
+P139Blazor/src/P139.Web/logs/
+P139Blazor/src/P139.Web/data/

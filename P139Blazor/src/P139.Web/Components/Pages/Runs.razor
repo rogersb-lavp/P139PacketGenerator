@@ -1,0 +1,65 @@
+@page "/runs"
+@implements IDisposable
+@inject RunStore Store
+@inject SoakService Soak
+
+<PageTitle>P139 runs</PageTitle>
+
+<section class="card">
+    <h2>Runs</h2>
+    <p class="muted small">
+        @(Soak.Role == AppRole.Dashboard
+            ? "Runs sent in by the PCs, newest first. A run that is still going updates every second."
+            : "Runs on this PC, newest first" + (Soak.DashboardUrl is null ? "." : $", also sent to the dashboard at {Soak.DashboardUrl}."))
+    </p>
+    @if (_runs.Count == 0)
+    {
+        <p>No runs yet.</p>
+    }
+    else
+    {
+        <div class="table-wrap tall">
+            <table>
+                <thead>
+                    <tr><th>Started</th><th>Node</th><th>Link</th><th>State</th><th class="num">Sent</th><th class="num">Passed</th>
+                        <th class="num">CRC caught</th><th class="num">Silent</th><th class="num">Mismatch</th><th class="num">Lost</th>
+                        <th class="num">Dedup</th><th class="num">Avg RSSI</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var r in _runs)
+                    {
+                        var t = r.Totals;
+                        <tr class="@(t.SilentCorruption + t.PayloadMismatch + t.Lost > 0 ? "alert" : "")">
+                            <td class="num"><a href="runs/@Uri.EscapeDataString(r.Node)/@r.Id">@r.Started.ToString("yyyy-MM-dd HH:mm:ss")</a></td>
+                            <td>@r.Node</td>
+                            <td class="small">@r.Link</td>
+                            <td><span class="state @r.State.ToLowerInvariant()">@r.State</span></td>
+                            <td class="num">@t.Sent / @t.Planned</td>
+                            <td class="num">@t.Passed</td>
+                            <td class="num">@t.CrcErrors</td>
+                            <td class="num">@t.SilentCorruption</td>
+                            <td class="num">@t.PayloadMismatch</td>
+                            <td class="num">@t.Lost</td>
+                            <td class="num">@t.DedupSuppressed</td>
+                            <td class="num">@t.AvgRssi?.ToString("0.0")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@code {
+    private IReadOnlyList<RunSnapshot> _runs = [];
+
+    protected override void OnInitialized()
+    {
+        _runs = Store.All();
+        Store.Changed += OnChanged;
+    }
+
+    private void OnChanged() => _ = InvokeAsync(() => { _runs = Store.All(); StateHasChanged(); });
+
+    public void Dispose() => Store.Changed -= OnChanged;
+}

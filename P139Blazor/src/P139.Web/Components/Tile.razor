@@ -1,0 +1,12 @@
+<div class="tile @Kind @(Text is null ? "" : "text")" title="@Hint">
+    <div class="v">@(Text ?? Value.ToString("N0"))</div>
+    <div class="l">@Label</div>
+</div>
+
+@code {
+    [Parameter] public string Label { get; set; } = "";
+    [Parameter] public int Value { get; set; }
+    [Parameter] public string? Text { get; set; }
+    [Parameter] public string Kind { get; set; } = "";
+    [Parameter] public string Hint { get; set; } = "";
+}

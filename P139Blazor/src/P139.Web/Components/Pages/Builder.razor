@@ -1,11 +1,17 @@
-@page "/"
+@page "/builder"
 @implements IDisposable
 @inject P139Node N
+@inject SoakService Soak
 
-<PageTitle>P139 @N.Settings.Mode</PageTitle>
+<PageTitle>P139 packet builder</PageTitle>
 
-<header class="top">
-    <div class="brand">P139</div>
+@if (Soak.Role == AppRole.Dashboard)
+{
+    <section class="card"><p>The packet builder sends over the cable, so it runs on the PCs, not on the cloud dashboard.</p></section>
+    return;
+}
+
+<header class="bar">
     <label class="mode">
         <span>This PC is the</span>
         <select @bind="Mode" @bind:after="ModeChanged" aria-label="Mode">
